@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Duty Roster to Calendar</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%9A%8C%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#2255cc">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--card:#f3f4f6;--acc:#2255cc;--bad:#b3261e;--ok:#1a7f37;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#17171a;--fg:#ececf0;--mut:#9a9aa3;--card:#232328;--acc:#7da2ff;--bad:#ff8a80;--ok:#6fd58a}}
+:root[data-theme=dark]{--bg:#17171a;--fg:#ececf0;--mut:#9a9aa3;--card:#232328;--acc:#7da2ff;--bad:#ff8a80;--ok:#6fd58a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+summary{cursor:pointer;padding:8px 0;color:var(--mut)}
+h1{font-size:1.3rem;margin:.2em 0 .6em}
+label{display:block;margin:12px 0 4px;color:var(--mut);font-size:.85rem}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid #8884;border-radius:8px;padding:10px;width:100%;box-sizing:border-box}
+button{background:var(--acc);color:#fff;border:0;font-weight:600;margin-top:14px}
+button:disabled{opacity:.4}
+.opt{display:flex;gap:8px;align-items:center;margin:6px 0;color:var(--fg);font-size:.95rem}
+.opt input{width:auto}
+.day{background:var(--card);border-radius:10px;padding:10px;margin:8px 0;display:grid;grid-template-columns:78px 1fr;gap:4px 10px}
+.day b{grid-row:span 2}
+.day input{padding:6px;width:100%}
+.r{grid-column:2;font-size:.9rem}
+.flag{color:var(--bad)}.ok{color:var(--ok)}.m{color:var(--mut)}
+#msg{margin:10px 0}
+</style></head><body><main>
+<h1>Duty roster to calendar</h1>
+<details id="books"><summary id="bsum">Duty books</summary>
+<div id="bmsg" class="m" style="margin:8px 0"></div>
+<button id="bclr" style="background:var(--card);color:var(--fg);border:1px solid #8884;margin-top:6px">Reload duty books</button>
+</details>
+<label for="f">Weekly roster (PDF)</label>
+<input id="f" type="file" accept="application/pdf">
+<div id="msg" class="m"></div>
+<div id="app" hidden>
+<label for="who">Your name</label><select id="who"></select>
+<div class="opt"><input type="checkbox" id="orl"><label for="orl" style="margin:0;color:inherit">Add rest days as all-day events</label></div>
+<div class="opt"><input type="checkbox" id="ohol" checked><label for="ohol" style="margin:0;color:inherit">Add holidays as all-day events</label></div>
+<div id="days"></div>
+<div class="day" style="display:block"><b>Estimated pay</b>
+<div id="pay" style="font-size:1.5rem;font-weight:600;margin:4px 0"></div><div id="paynote" class="m" style="font-size:.85rem"></div>
+<label for="rate" style="margin-top:10px">Hourly rate (£)</label><input id="rate" type="number" step="0.01" min="0" value="14.42"></div>
+<button id="dl">Download calendar file</button>
+<button id="sh" hidden>Share straight to Calendar</button>
+<p class="m" style="font-size:.85rem">Check each day against your paper roster before relying on it. You can correct a code in its box.</p>
+</div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let ISS={},ISSD=[];
+async function parseBook(buf){
+ const pdf=await pdfjsLib.getDocument({data:buf}).promise,out={};let date='',skip=0;
+ for(let p=1;p<=pdf.numPages;p++){
+  const its=(await(await pdf.getPage(p)).getTextContent()).items.map(i=>i.str.trim()).filter(Boolean);
+  const head=its,hj=its.join(' '),all=hj;
+  const di=its.findIndex(s=>/^(MONDAY TO THURSDAY|MONDAY TO FRIDAY|FRIDAY|SATURDAY|SUNDAY)$/.test(s));
+  if(di<0)continue;const day=its[di],num=its.map(s=>s.match(/^(7\d{4})(?: WCM)?$/)).find(Boolean);
+  const sn=hj.match(/SON:\s*(\d\d:\d\d)\s*SOFF:\s*(\d\d:\d\d)/);
+  if(!num||!day||!sn){skip++;continue}
+  const mb=hj.match(/MEAL BREAK:\s*((?:\d\d:\d\d\s*-\s*\d\d:\d\d(?:\s*,\s*)?)+)/),cm=hj.match(/COMMENCING:\s*(\d\d\/\d\d\/\d{4})/);
+  if(cm)date=cm[1];
+  const t={'MONDAY TO FRIDAY':'MF','MONDAY TO THURSDAY':'MT','FRIDAY':'F','SATURDAY':'S','SUNDAY':'U'}[day],k=(+num[1]-70000)+'|'+t;
+  const py=hj.match(/PAY:\s*(\d+(?:\.\d+)?)H/),pm=hj.match(/PAY:\s*(\d\d):(\d\d)/),pv=py?+py[1]:pm?+pm[1]+(+pm[2])/60:null;
+  const e=out[k]||(out[k]={p:pv,a:sn[1],b:sn[2],m:mb?mb[1].replace(/\s+/g,' ').trim():'-',s:[]});
+  for(const m of all.matchAll(/SER:\s*([A-Z0-9]+)\s*\|/g))if(!e.s.includes(m[1]))e.s.push(m[1]);
+ }
+ return{out,date,skip};
+}
+async function loadBooks(force){
+ const st=$('bmsg');ISS={};let names;
+ try{names=await(await fetch('books/books.json',{cache:'no-cache'})).json()}catch(e){$('bsum').textContent='Duty books could not be loaded';st.textContent='Could not read books/books.json. Open this page from its web address, not as a saved file.';return}
+ const warn=[];
+ for(let i=0;i<names.length;i++){const n=names[i];$('bsum').textContent='Loading duty books '+(i+1)+'/'+names.length+'…';
+  let r=null;try{if(!force)r=JSON.parse(localStorage.getItem('bk3:'+n))}catch(e){}
+  if(!r){try{r=await parseBook(await(await fetch('books/'+encodeURIComponent(n))).arrayBuffer());try{localStorage.setItem('bk3:'+n,JSON.stringify(r))}catch(e){}}catch(e){warn.push(n+' (could not load)');continue}}
+  if(!r.date||!Object.keys(r.out).length){warn.push(n+' (not recognised)');continue}
+  const iso=r.date.split('/').reverse().join('-');ISS[iso]=Object.assign(ISS[iso]||{},r.out);
+  if(r.skip)warn.push(n+': '+r.skip+' page(s) not understood');
+ }
+ ISSD=Object.keys(ISS).sort();
+ const c=Object.values(ISS).reduce((a,o)=>a+Object.keys(o).length,0);
+ $('bsum').textContent='Duty books: '+c+' duties, issued '+ISSD.map(d=>d.split('-').reverse().join('/')).join(', ')+' (tap)';
+ st.textContent=warn.length?'Check these: '+warn.join('; '):'All duty books read OK.';
+}
+let READY=loadBooks();READY.then(()=>render());
+$('bclr').onclick=()=>{READY=loadBooks(true);READY.then(()=>render())};
+const DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let ROWS=[],COLS=[],ME=null;
+try{pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js'}catch(e){}
+function mkDate(lbl){const m=lbl.match(/^(\d{1,2})-([A-Za-z]{3})$/);if(!m)return null;const mo=MN.findIndex(x=>x.toLowerCase()==m[2].toLowerCase());if(mo<0)return null;const now=new Date();let best=null;for(const y of[now.getFullYear()-1,now.getFullYear(),now.getFullYear()+1]){const d=new Date(y,mo,+m[1]);if(!best||Math.abs(d-now)<Math.abs(best-now))best=d}return best}
+async function parse(file){
+ const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;
+ ROWS=[];COLS=[];let cols=null;
+ for(let p=1;p<=pdf.numPages;p++){
+  const tc=await(await pdf.getPage(p)).getTextContent();
+  const items=tc.items.filter(i=>i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4]+i.width/2,y:i.transform[5]}));
+  items.sort((a,b)=>b.y-a.y);
+  const lines=[];
+  for(const it of items){const L=lines.find(l=>Math.abs(l.y-it.y)<=3);if(L)L.it.push(it);else lines.push({y:it.y,it:[it]})}
+  for(const L of lines){
+   L.it.sort((a,b)=>a.x-b.x);
+   const ds=L.it.filter(i=>/\d{1,2}-[A-Za-z]{3}$/.test(i.s));
+   if(ds.length>=5){cols=ds.map(d=>({x:d.x,label:d.s.match(/\d{1,2}-[A-Za-z]{3}$/)[0]}));if(!COLS.length)COLS=cols.map(c=>({label:c.label,date:mkDate(c.label)}));continue}
+   if(!cols)continue;
+   const gap=(cols[cols.length-1].x-cols[0].x)/(cols.length-1),lo=cols[0].x-gap*.6,hi=cols[cols.length-1].x+gap*.6;
+   const name=L.it.filter(i=>i.x<lo).map(i=>i.s).join(' ');
+   const codes=L.it.filter(i=>i.x>=lo&&i.x<=hi);
+   if(!/^[A-Za-z][A-Za-z' .-]{3,}$/.test(name)||codes.length<3)continue;
+   if(codes.every(c=>/^[A-Za-z]$/.test(c.s)))continue;
+   const cells=cols.map(()=>[]);
+   for(const c of codes){let k=0,bd=1e9;cols.forEach((q,i)=>{const d=Math.abs(q.x-c.x);if(d<bd){bd=d;k=i}});cells[k].push(c.s)}
+   ROWS.push({name,cells:cells.map(a=>a.join(' '))});
+  }
+ }
+}
+function lookup(n,dow,dt){const t=dow==0?['U']:dow==6?['S']:dow==5?['MF','F']:['MF','MT'],iso=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+ let is=null;for(const d of ISSD)if(d<=iso)is=d;if(!is)return null;
+ for(const x of t){const e=ISS[is][n+'|'+x];if(e)return{p:e.p,a:e.a,b:e.b,m:e.m,s:e.s,i:is.split('-').reverse().join('/')}}return null}
+function res(row,i){
+ const c=(row.cells[i]||'').trim(),dt=COLS[i].date,dow=dt.getDay();let m;
+ if(!c||c=='RD')return{k:'rd',t:'Rest day'};
+ if(c=='HOL')return{k:'hol',t:'Holiday'};
+ if(c=='SICK'||c=='NA')return{k:'skip',t:c=='NA'?'Not available':'Sick leave'};
+ if(c=='CPC')return{k:'all',t:'CPC course (times unknown)',sum:'CPC course'};
+ if(m=c.match(/^SP\s*(\d{2})(\d{2})$/)){const a=m[1]+':'+m[2],h=(+m[1]+12)%24,b=String(h).padStart(2,'0')+':'+m[2];return{k:'time',a,b,t:'Spare '+a+'–'+b,sum:'Spare shift'}}
+ if(m=c.match(/^(RL\s+)?(\d{1,3}|7\d{4})$/)){
+  const n=+m[2]>=70000?+m[2]-70000:+m[2],d=lookup(n,dow,dt);
+  if(!d)return{k:'bad',t:'Duty '+n+' not found in the duty books in force that day'};
+  let t='Duty '+n+': '+d.a+'–'+d.b+(d.m&&d.m!='-'?' (meal '+d.m+')':''),sum='Duty '+n+(d.s.length?' ('+d.s.join('/')+')':''),note='Duty books issued '+d.i+'\\nMeal break: '+(d.m||'none')+(d.s.length?'\\nRoutes: '+d.s.join(', '):'');
+  if(m[1]){const w=ROWS.filter(r=>r!==row&&(r.cells[i]||'').trim()==String(n)).map(r=>r.name);
+   const sv=d.s.length?(d.s.length>1?'services ':'service ')+d.s.join(', ')+' ':'';sum='Route learning: '+sv+'(duty '+n+')'+(w.length?' with '+w.join(' / '):'');t=sum+': '+d.a+'–'+d.b+(w.length?'':' (no driver found)');note+='\\n'+(w.length?'With: '+w.join(', '):'No driver found on this duty')}
+  return{k:'time',a:d.a,b:d.b,t,sum,note,p:d.p}}
+ return{k:'bad',t:'Unrecognised code “'+c+'”'};
+}
+function calcPay(row){
+ const rate=parseFloat($('rate').value)||0;let wd=0,h=0,g=0,ex=0,miss=[],seven=false;
+ COLS.forEach((c,i)=>{const r=res(row,i);if(r.k!='time')return;wd++;
+  if(r.p==null){miss.push(DN[c.date.getDay()]);return}
+  const x=wd==6?1.5:1;h+=r.p;g+=r.p*rate*x;if(wd==6)ex=r.p*rate*.5;if(wd>=7)seven=true});
+ $('pay').textContent='£'+g.toFixed(2);
+ $('paynote').textContent=h.toFixed(2)+' paid hours'+(ex?', including £'+ex.toFixed(2)+' extra for time and a half on your 6th day':'')+'.'+(seven?' A 7th working day is counted at the basic rate.':'')+(miss.length?' Not included (no pay hours known): '+miss.join(', ')+'.':'')+' Estimate before tax; holiday, sickness, course, overtime and other extras are not included.';
+}
+function render(){
+ const row=ROWS.find(r=>r.name==ME);const box=$('days');box.textContent='';
+ if(!row)return;
+ calcPay(row);
+ COLS.forEach((c,i)=>{
+  const r=res(row,i),d=document.createElement('div');d.className='day';
+  const b=document.createElement('b');b.textContent=DN[c.date.getDay()]+' '+c.date.getDate();
+  const inp=document.createElement('input');inp.value=row.cells[i]||'';inp.setAttribute('aria-label','Code for '+b.textContent);
+  inp.onchange=()=>{row.cells[i]=inp.value;render()};
+  const o=document.createElement('div');o.className='r '+(r.k=='bad'?'flag':r.k=='time'||r.k=='all'?'ok':'m');o.textContent=r.t;
+  d.append(b,inp,o);box.append(d)});
+}
+function ics(){
+ const row=ROWS.find(r=>r.name==ME),L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Duty Roster//EN'];
+ const ymd=d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0');
+ const esc=s=>s.replace(/[,;]/g,x=>'\\'+x);
+ COLS.forEach((c,i)=>{const r=res(row,i),d=c.date,nx=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1);
+  const ev=x=>L.push('BEGIN:VEVENT','UID:'+ymd(d)+'-'+i+'-'+r.k+'@duty','DTSTAMP:'+ymd(new Date())+'T000000Z',...x,'END:VEVENT');
+  if(r.k=='time'){const s=r.a.replace(':','')+'00',e=r.b.replace(':','')+'00',end=r.b<=r.a?nx:d;
+   ev(['DTSTART:'+ymd(d)+'T'+s,'DTEND:'+ymd(end)+'T'+e,'SUMMARY:'+esc(r.sum),'DESCRIPTION:'+esc(r.note||''),'LOCATION:Charles St'])}
+  else if(r.k=='all'||(r.k=='hol'&&$('ohol').checked)||(r.k=='rd'&&$('orl').checked)){
+   ev(['DTSTART;VALUE=DATE:'+ymd(d),'DTEND;VALUE=DATE:'+ymd(nx),'SUMMARY:'+esc(r.sum||r.t)])}
+ });
+ L.push('END:VCALENDAR');return L.join('\r\n')+'\r\n';
+}
+$('f').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;await READY;$('msg').textContent='Reading roster…';$('app').hidden=true;
+ try{await parse(f)}catch(x){$('msg').textContent='Could not read that PDF.';return}
+ if(!ROWS.length||!COLS.length){$('msg').textContent='No roster rows found. Is this the weekly roster PDF?';return}
+ const names=[...new Set(ROWS.map(r=>r.name))].sort();
+ const w=$('who');w.textContent='';names.forEach(n=>{const o=document.createElement('option');o.textContent=n;w.append(o)});
+ let me='Barnaby Seaman';try{me=localStorage.getItem('me')||me}catch(x){}
+ if(names.includes(me))w.value=me;ME=w.value;
+ $('msg').textContent='Found '+ROWS.length+' drivers for week of '+COLS[0].label+'.';$('app').hidden=false;render();
+};
+try{$('rate').value=localStorage.getItem('rate')||$('rate').value}catch(x){}
+$('rate').onchange=()=>{try{localStorage.setItem('rate',$('rate').value)}catch(x){}render()};
+$('who').onchange=e=>{ME=e.target.value;try{localStorage.setItem('me',ME)}catch(x){}render()};
+$('orl').onchange=$('ohol').onchange=()=>{};
+try{const t=new File(['x'],'t.ics',{type:'text/calendar'});if(navigator.canShare&&navigator.canShare({files:[t]}))$('sh').hidden=false}catch(x){}
+$('sh').onclick=async()=>{
+ try{await navigator.share({files:[new File([ics()],'duties-'+COLS[0].label+'.ics',{type:'text/calendar'})]})}
+ catch(x){if(x&&x.name!='AbortError')$('msg').textContent='Sharing was blocked here. Use the download button instead.'}
+};
+$('dl').onclick=()=>{
+ const a=document.createElement('a'),u=URL.createObjectURL(new Blob([ics()],{type:'text/calendar'}));
+ a.href=u;a.download='duties-'+COLS[0].label+'.ics';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);
+ $('msg').textContent='Downloaded. Open the file to add it to your calendar.';
+};
+</script></body></html>
