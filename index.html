@@ -49,39 +49,48 @@ button:disabled{opacity:.4}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-let ISS={},ISSD=[];
+let ISS={},ISSD=[],SPEC={};
+const MON={JAN:1,FEB:2,MAR:3,APR:4,MAY:5,JUN:6,JUL:7,AUG:8,SEP:9,OCT:10,NOV:11,DEC:12};
+const WDT={'MONDAY TO FRIDAY':'MF','MONDAY TO THURSDAY':'MT','FRIDAY':'F','SATURDAY':'S','SUNDAY':'U'};
+function dateTypes(s){
+ if(!/^\d{1,2}(ST|ND|RD|TH)\b/i.test(s))return null;
+ const re=/(\d{1,2})(?:ST|ND|RD|TH)\b|\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*/gi,out=[];let pend=[],m,any=false;
+ while(m=re.exec(s)){if(m[1])pend.push(+m[1]);else{const mo=MON[m[2].toUpperCase()];pend.forEach(d=>out.push('d'+String(mo).padStart(2,'0')+String(d).padStart(2,'0')));pend=[];any=true}}
+ return any&&!pend.length?out:null}
 async function parseBook(buf){
- const pdf=await pdfjsLib.getDocument({data:buf}).promise,out={};let date='',skip=0;
+ const pdf=await pdfjsLib.getDocument({data:buf}).promise,out={},heads=new Set();let date='',skip=0;
  for(let p=1;p<=pdf.numPages;p++){
-  const its=(await(await pdf.getPage(p)).getTextContent()).items.map(i=>i.str.trim()).filter(Boolean);
-  const head=its,hj=its.join(' '),all=hj;
-  const di=its.findIndex(s=>/^(MONDAY TO THURSDAY|MONDAY TO FRIDAY|FRIDAY|SATURDAY|SUNDAY)$/.test(s));
-  if(di<0)continue;const day=its[di],num=its.map(s=>s.match(/^(7\d{4})(?: WCM)?$/)).find(Boolean);
-  const sn=hj.match(/SON:\s*(\d\d:\d\d)\s*SOFF:\s*(\d\d:\d\d)/);
-  if(!num||!day||!sn){skip++;continue}
+  const its=(await(await pdf.getPage(p)).getTextContent()).items.map(i=>i.str.trim()).filter(Boolean),hj=its.join(' ');
+  const ni=its.findIndex(s=>/^7\d{4}(?: WCM)?$/.test(s)),sn=hj.match(/SON:\s*(\d\d:\d\d)\s*SOFF:\s*(\d\d:\d\d)/);
+  if(ni<0||!sn){skip++;continue}
+  let types=null;const wi=its.findIndex(s=>WDT[s]);
+  if(wi>=0)types=[WDT[its[wi]]];else for(const s of its){const d=dateTypes(s);if(d){types=d;break}}
+  if(!types){skip++;heads.add(its.slice(ni+1,ni+3).join(' ').slice(0,40));continue}
   const mb=hj.match(/MEAL BREAK:\s*((?:\d\d:\d\d\s*-\s*\d\d:\d\d(?:\s*,\s*)?)+)/),cm=hj.match(/COMMENCING:\s*(\d\d\/\d\d\/\d{4})/);
   if(cm)date=cm[1];
-  const t={'MONDAY TO FRIDAY':'MF','MONDAY TO THURSDAY':'MT','FRIDAY':'F','SATURDAY':'S','SUNDAY':'U'}[day],k=(+num[1]-70000)+'|'+t;
-  const py=hj.match(/PAY:\s*(\d+(?:\.\d+)?)H/),pm=hj.match(/PAY:\s*(\d\d):(\d\d)/),pv=py?+py[1]:pm?+pm[1]+(+pm[2])/60:null;
-  const e=out[k]||(out[k]={p:pv,a:sn[1],b:sn[2],m:mb?mb[1].replace(/\s+/g,' ').trim():'-',s:[]});
-  for(const m of all.matchAll(/SER:\s*([A-Z0-9]+)\s*\|/g))if(!e.s.includes(m[1]))e.s.push(m[1]);
+  const py=hj.match(/PAY:\s*(\d+(?:\.\d+)?)H/),pm=hj.match(/PAY:\s*(\d\d):(\d\d)/),pv=py?+py[1]:pm?+pm[1]+(+pm[2])/60:null,n=+its[ni].slice(0,5)-70000;
+  for(const t of types){const k=n+'|'+t,x=out[k]||(out[k]={p:pv,a:sn[1],b:sn[2],m:mb?mb[1].replace(/\s+/g,' ').trim():'-',s:[]});
+   for(const m of hj.matchAll(/SER:\s*([A-Z0-9]+)\s*\|/g))if(!x.s.includes(m[1]))x.s.push(m[1])}
  }
- return{out,date,skip};
+ return{out,date,skip,heads:[...heads]};
 }
 async function loadBooks(force){
- const st=$('bmsg');ISS={};let names;
+ const st=$('bmsg');ISS={};SPEC={};let names;
  try{names=await(await fetch('books/books.json',{cache:'no-cache'})).json()}catch(e){$('bsum').textContent='Duty books could not be loaded';st.textContent='Could not read books/books.json. Open this page from its web address, not as a saved file.';return}
  const warn=[];
  for(let i=0;i<names.length;i++){const n=names[i];$('bsum').textContent='Loading duty books '+(i+1)+'/'+names.length+'…';
-  let r=null;try{if(!force)r=JSON.parse(localStorage.getItem('bk3:'+n))}catch(e){}
-  if(!r){try{r=await parseBook(await(await fetch('books/'+encodeURIComponent(n))).arrayBuffer());try{localStorage.setItem('bk3:'+n,JSON.stringify(r))}catch(e){}}catch(e){warn.push(n+' (could not load)');continue}}
+  let r=null;try{if(!force)r=JSON.parse(localStorage.getItem('bk4:'+n))}catch(e){}
+  if(!r){try{r=await parseBook(await(await fetch('books/'+encodeURIComponent(n))).arrayBuffer());try{localStorage.setItem('bk4:'+n,JSON.stringify(r))}catch(e){}}catch(e){warn.push(n+' (could not load)');continue}}
   if(!r.date||!Object.keys(r.out).length){warn.push(n+' (not recognised)');continue}
-  const iso=r.date.split('/').reverse().join('-');ISS[iso]=Object.assign(ISS[iso]||{},r.out);
-  if(r.skip)warn.push(n+': '+r.skip+' page(s) not understood');
+  const iso=r.date.split('/').reverse().join('-'),yr=+r.date.slice(6),cm=+r.date.slice(3,5);
+  for(const k in r.out){const ty=k.split('|')[1];
+   if(ty[0]=='d'){const mo=+ty.slice(1,3),y=mo<cm?yr+1:yr;SPEC[k.split('|')[0]+'|d'+y+ty.slice(1)]=Object.assign({i:r.date},r.out[k])}
+   else{(ISS[iso]=ISS[iso]||{})[k]=r.out[k]}}
+  if(r.skip)warn.push(n+': '+r.skip+' page(s) not understood'+(r.heads&&r.heads.length?' (heading: '+r.heads.join(' / ')+')':''));
  }
  ISSD=Object.keys(ISS).sort();
- const c=Object.values(ISS).reduce((a,o)=>a+Object.keys(o).length,0);
- $('bsum').textContent='Duty books: '+c+' duties, issued '+ISSD.map(d=>d.split('-').reverse().join('/')).join(', ')+' (tap)';
+ const ns=Object.keys(SPEC).length,c=Object.values(ISS).reduce((a,o)=>a+Object.keys(o).length,0)+ns;
+ $('bsum').textContent='Duty books: '+c+' duties, issued '+ISSD.map(d=>d.split('-').reverse().join('/')).join(', ')+(ns?', plus '+ns+' date-specific (festive)':'')+' (tap)';
  st.textContent=warn.length?'Check these: '+warn.join('; '):'All duty books read OK.';
 }
 let READY=loadBooks();READY.then(()=>render());
@@ -116,6 +125,7 @@ async function parse(file){
  }
 }
 function lookup(n,dow,dt){const t=dow==0?['U']:dow==6?['S']:dow==5?['MF','F']:['MF','MT'],iso=dt.getFullYear()+'-'+String(dt.getMonth()+1).padStart(2,'0')+'-'+String(dt.getDate()).padStart(2,'0');
+ const sp=SPEC[n+'|d'+iso.replace(/-/g,'')];if(sp)return{p:sp.p,a:sp.a,b:sp.b,m:sp.m,s:sp.s,i:sp.i};
  let is=null;for(const d of ISSD)if(d<=iso)is=d;if(!is)return null;
  for(const x of t){const e=ISS[is][n+'|'+x];if(e)return{p:e.p,a:e.a,b:e.b,m:e.m,s:e.s,i:is.split('-').reverse().join('/')}}return null}
 function res(row,i){
